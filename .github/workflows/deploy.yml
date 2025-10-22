@@ -1,0 +1,290 @@
+name: Deploy AI CloudOps Agent
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'feature/*'
+  pull_request:
+    branches:
+      - main
+      - develop
+
+env:
+  NODE_VERSION: '18'
+  AWS_REGION: us-east-1
+
+jobs:
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: Install dependencies
+        run: npm ci
+        
+      - name: Run linting
+        run: npm run lint
+        
+      - name: Run unit tests
+        run: npm run test:coverage
+        
+      - name: Upload coverage reports
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./coverage/lcov.info
+          flags: unittests
+          name: codecov-umbrella
+          
+  security:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v2
+        if: always()
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  deploy-dev:
+    name: Deploy to Development
+    runs-on: ubuntu-latest
+    needs: [test, security]
+    if: github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/feature/')
+    environment: development
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: Install dependencies
+        run: npm ci
+        
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_DEV }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_DEV }}
+          aws-region: ${{ env.AWS_REGION }}
+          
+      - name: Deploy to development
+        run: ./scripts/pipeline-deploy.sh dev ${{ github.ref_name }}
+        
+      - name: Validate deployment
+        run: ./scripts/validate-deployment.sh dev ${{ env.AWS_REGION }}
+        
+      - name: Comment PR with deployment info
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: stack } = await github.rest.cloudformation.describeStacks({
+              StackName: `CloudOpsAgent-dev-${context.runId}`
+            });
+            
+            const apiUrl = stack.Stacks[0].Outputs.find(o => o.OutputKey === 'ApiGatewayUrl')?.OutputValue;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `🚀 **Development Deployment Complete**
+              
+              **Environment:** Development
+              **Build ID:** ${context.runId}
+              **API URL:** ${apiUrl || 'Not available'}
+              **Branch:** ${context.ref}
+              
+              The deployment has been validated and is ready for testing.`
+            });
+
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: [test, security]
+    if: github.ref == 'refs/heads/main'
+    environment: staging
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: Install dependencies
+        run: npm ci
+        
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_STAGING }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+          
+      - name: Deploy to staging
+        run: ./scripts/pipeline-deploy.sh staging main
+        
+      - name: Validate deployment
+        run: ./scripts/validate-deployment.sh staging ${{ env.AWS_REGION }}
+        
+      - name: Run integration tests
+        run: npm run test:integration
+        env:
+          TEST_ENVIRONMENT: staging
+          
+      - name: Create release candidate
+        if: success()
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: rc-${{ github.run_number }}
+          release_name: Release Candidate ${{ github.run_number }}
+          body: |
+            Release candidate deployed to staging environment.
+            
+            **Changes in this release:**
+            ${{ github.event.head_commit.message }}
+            
+            **Staging URL:** [View Deployment](https://console.aws.amazon.com/cloudformation/home?region=${{ env.AWS_REGION }}#/stacks/stackinfo?stackId=CloudOpsAgent-staging)
+          draft: true
+          prerelease: true
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [deploy-staging]
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          
+      - name: Install dependencies
+        run: npm ci
+        
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
+          aws-region: ${{ env.AWS_REGION }}
+          
+      - name: Deploy to production
+        run: ./scripts/pipeline-deploy.sh prod main
+        
+      - name: Validate deployment
+        run: ./scripts/validate-deployment.sh prod ${{ env.AWS_REGION }}
+        
+      - name: Run smoke tests
+        run: |
+          # Additional production smoke tests
+          echo "Running production smoke tests..."
+          # Add specific production validation here
+          
+      - name: Create production release
+        if: success()
+        uses: actions/create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v${{ github.run_number }}
+          release_name: Production Release v${{ github.run_number }}
+          body: |
+            🎉 **Production Deployment Successful**
+            
+            **Changes in this release:**
+            ${{ github.event.head_commit.message }}
+            
+            **Production URL:** [View Deployment](https://console.aws.amazon.com/cloudformation/home?region=${{ env.AWS_REGION }}#/stacks/stackinfo?stackId=CloudOpsAgent-prod)
+            
+            **Deployment validated:** ✅
+          draft: false
+          prerelease: false
+          
+      - name: Notify team
+        if: always()
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          channel: '#deployments'
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+          fields: repo,message,commit,author,action,eventName,ref,workflow
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK }}
+
+  cleanup-failed-deployments:
+    name: Cleanup Failed Deployments
+    runs-on: ubuntu-latest
+    if: failure()
+    needs: [deploy-dev, deploy-staging, deploy-production]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        
+      - name: Configure AWS credentials for cleanup
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_DEV }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_DEV }}
+          aws-region: ${{ env.AWS_REGION }}
+          
+      - name: Cleanup failed development deployment
+        if: contains(needs.deploy-dev.result, 'failure')
+        run: |
+          echo "Cleaning up failed development deployment..."
+          ./scripts/rollback.sh dev ${{ env.AWS_REGION }} CloudOpsAgent-dev-${{ github.run_id }}
+          
+      - name: Configure AWS credentials for staging cleanup
+        if: contains(needs.deploy-staging.result, 'failure')
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_STAGING }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_STAGING }}
+          aws-region: ${{ env.AWS_REGION }}
+          
+      - name: Cleanup failed staging deployment
+        if: contains(needs.deploy-staging.result, 'failure')
+        run: |
+          echo "Cleaning up failed staging deployment..."
+          ./scripts/rollback.sh staging ${{ env.AWS_REGION }}

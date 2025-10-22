@@ -1,0 +1,398 @@
+{
+  "Comment": "Approval workflow with escalation and timeout handling",
+  "StartAt": "InitializeApproval",
+  "States": {
+    "InitializeApproval": {
+      "Type": "Pass",
+      "Parameters": {
+        "approvalId.$": "States.UUID()",
+        "timestamp.$": "$$.State.EnteredTime",
+        "action.$": "$.action",
+        "resourceId.$": "$.resourceId",
+        "riskLevel.$": "$.riskLevel",
+        "estimatedImpact.$": "$.estimatedImpact",
+        "requester.$": "$.requester",
+        "urgency.$": "$.urgency"
+      },
+      "ResultPath": "$.approval",
+      "Next": "DetermineApprovalLevel"
+    },
+    "DetermineApprovalLevel": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ApprovalWorkflowLambdaArn}",
+        "Payload": {
+          "operation": "DETERMINE_APPROVAL_LEVEL",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "riskLevel.$": "$.riskLevel",
+          "estimatedImpact.$": "$.estimatedImpact"
+        }
+      },
+      "ResultPath": "$.approvalLevel",
+      "Next": "CheckApprovalLevel",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ApprovalError",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckApprovalLevel": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.approvalLevel.Payload.level",
+          "StringEquals": "NONE",
+          "Next": "AutoApproved"
+        },
+        {
+          "Variable": "$.approvalLevel.Payload.level",
+          "StringEquals": "STANDARD",
+          "Next": "RequestStandardApproval"
+        },
+        {
+          "Variable": "$.approvalLevel.Payload.level",
+          "StringEquals": "ELEVATED",
+          "Next": "RequestElevatedApproval"
+        },
+        {
+          "Variable": "$.approvalLevel.Payload.level",
+          "StringEquals": "EXECUTIVE",
+          "Next": "RequestExecutiveApproval"
+        }
+      ],
+      "Default": "RequestStandardApproval"
+    },
+    "AutoApproved": {
+      "Type": "Pass",
+      "Parameters": {
+        "approvalResult": {
+          "approved": true,
+          "approvalLevel": "AUTO",
+          "approver": "SYSTEM",
+          "approvalId.$": "$.approval.approvalId",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "RequestStandardApproval": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "SendApprovalRequest",
+          "States": {
+            "SendApprovalRequest": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+              "Parameters": {
+                "TopicArn": "${StandardApprovalTopicArn}",
+                "Message": {
+                  "approvalId.$": "$.approval.approvalId",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "riskLevel.$": "$.riskLevel",
+                  "estimatedImpact.$": "$.estimatedImpact",
+                  "urgency.$": "$.urgency",
+                  "taskToken.$": "$$.Task.Token",
+                  "approvalLevel": "STANDARD"
+                },
+                "Subject": "CloudOps Agent - Standard Approval Required"
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "ApprovalRequestFailed",
+                  "ResultPath": "$.error"
+                }
+              ]
+            },
+            "ApprovalRequestFailed": {
+              "Type": "Fail",
+              "Cause": "Failed to send approval request",
+              "Error": "ApprovalRequestError"
+            }
+          }
+        },
+        {
+          "StartAt": "WaitForTimeout",
+          "States": {
+            "WaitForTimeout": {
+              "Type": "Wait",
+              "Seconds": 3600,
+              "Next": "ApprovalTimeout"
+            },
+            "ApprovalTimeout": {
+              "Type": "Pass",
+              "Parameters": {
+                "timeout": true,
+                "approvalLevel": "STANDARD"
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "ProcessApprovalResponse",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "HandleApprovalTimeout",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "RequestElevatedApproval": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "SendElevatedApprovalRequest",
+          "States": {
+            "SendElevatedApprovalRequest": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+              "Parameters": {
+                "TopicArn": "${ElevatedApprovalTopicArn}",
+                "Message": {
+                  "approvalId.$": "$.approval.approvalId",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "riskLevel.$": "$.riskLevel",
+                  "estimatedImpact.$": "$.estimatedImpact",
+                  "urgency.$": "$.urgency",
+                  "taskToken.$": "$$.Task.Token",
+                  "approvalLevel": "ELEVATED"
+                },
+                "Subject": "CloudOps Agent - ELEVATED Approval Required"
+              },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "WaitForElevatedTimeout",
+          "States": {
+            "WaitForElevatedTimeout": {
+              "Type": "Wait",
+              "Seconds": 1800,
+              "Next": "ElevatedApprovalTimeout"
+            },
+            "ElevatedApprovalTimeout": {
+              "Type": "Pass",
+              "Parameters": {
+                "timeout": true,
+                "approvalLevel": "ELEVATED"
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "ProcessApprovalResponse"
+    },
+    "RequestExecutiveApproval": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "SendExecutiveApprovalRequest",
+          "States": {
+            "SendExecutiveApprovalRequest": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+              "Parameters": {
+                "TopicArn": "${ExecutiveApprovalTopicArn}",
+                "Message": {
+                  "approvalId.$": "$.approval.approvalId",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "riskLevel.$": "$.riskLevel",
+                  "estimatedImpact.$": "$.estimatedImpact",
+                  "urgency.$": "$.urgency",
+                  "taskToken.$": "$$.Task.Token",
+                  "approvalLevel": "EXECUTIVE"
+                },
+                "Subject": "CloudOps Agent - EXECUTIVE Approval Required"
+              },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "WaitForExecutiveTimeout",
+          "States": {
+            "WaitForExecutiveTimeout": {
+              "Type": "Wait",
+              "Seconds": 7200,
+              "Next": "ExecutiveApprovalTimeout"
+            },
+            "ExecutiveApprovalTimeout": {
+              "Type": "Pass",
+              "Parameters": {
+                "timeout": true,
+                "approvalLevel": "EXECUTIVE"
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "ProcessApprovalResponse"
+    },
+    "ProcessApprovalResponse": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$[0].timeout",
+          "BooleanEquals": true,
+          "Next": "HandleApprovalTimeout"
+        },
+        {
+          "Variable": "$[0].approved",
+          "BooleanEquals": true,
+          "Next": "ApprovalGranted"
+        },
+        {
+          "Variable": "$[0].approved",
+          "BooleanEquals": false,
+          "Next": "ApprovalDenied"
+        }
+      ],
+      "Default": "HandleApprovalTimeout"
+    },
+    "ApprovalGranted": {
+      "Type": "Pass",
+      "Parameters": {
+        "approvalResult": {
+          "approved": true,
+          "approver.$": "$[0].approver",
+          "approvalLevel.$": "$[0].approvalLevel",
+          "approvalId.$": "$.approval.approvalId",
+          "timestamp.$": "$$.State.EnteredTime",
+          "comments.$": "$[0].comments"
+        }
+      },
+      "End": true
+    },
+    "ApprovalDenied": {
+      "Type": "Pass",
+      "Parameters": {
+        "approvalResult": {
+          "approved": false,
+          "approver.$": "$[0].approver",
+          "approvalLevel.$": "$[0].approvalLevel",
+          "approvalId.$": "$.approval.approvalId",
+          "timestamp.$": "$$.State.EnteredTime",
+          "reason.$": "$[0].reason",
+          "comments.$": "$[0].comments"
+        }
+      },
+      "End": true
+    },
+    "HandleApprovalTimeout": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ApprovalWorkflowLambdaArn}",
+        "Payload": {
+          "operation": "HANDLE_TIMEOUT",
+          "approvalId.$": "$.approval.approvalId",
+          "approvalLevel.$": "$[0].approvalLevel",
+          "action.$": "$.action",
+          "urgency.$": "$.urgency"
+        }
+      },
+      "ResultPath": "$.timeoutHandling",
+      "Next": "CheckTimeoutAction",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ]
+    },
+    "CheckTimeoutAction": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.timeoutHandling.Payload.action",
+          "StringEquals": "ESCALATE",
+          "Next": "EscalateApproval"
+        },
+        {
+          "Variable": "$.timeoutHandling.Payload.action",
+          "StringEquals": "DENY",
+          "Next": "TimeoutDenied"
+        },
+        {
+          "Variable": "$.timeoutHandling.Payload.action",
+          "StringEquals": "AUTO_APPROVE",
+          "Next": "TimeoutAutoApproved"
+        }
+      ],
+      "Default": "TimeoutDenied"
+    },
+    "EscalateApproval": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$[0].approvalLevel",
+          "StringEquals": "STANDARD",
+          "Next": "RequestElevatedApproval"
+        },
+        {
+          "Variable": "$[0].approvalLevel",
+          "StringEquals": "ELEVATED",
+          "Next": "RequestExecutiveApproval"
+        }
+      ],
+      "Default": "TimeoutDenied"
+    },
+    "TimeoutAutoApproved": {
+      "Type": "Pass",
+      "Parameters": {
+        "approvalResult": {
+          "approved": true,
+          "approver": "SYSTEM_TIMEOUT",
+          "approvalLevel": "AUTO_TIMEOUT",
+          "approvalId.$": "$.approval.approvalId",
+          "timestamp.$": "$$.State.EnteredTime",
+          "reason": "Auto-approved due to timeout and urgency"
+        }
+      },
+      "End": true
+    },
+    "TimeoutDenied": {
+      "Type": "Pass",
+      "Parameters": {
+        "approvalResult": {
+          "approved": false,
+          "approver": "SYSTEM_TIMEOUT",
+          "approvalLevel": "TIMEOUT",
+          "approvalId.$": "$.approval.approvalId",
+          "timestamp.$": "$$.State.EnteredTime",
+          "reason": "Denied due to approval timeout"
+        }
+      },
+      "End": true
+    },
+    "ApprovalError": {
+      "Type": "Fail",
+      "Cause": "Approval process encountered an error",
+      "Error": "ApprovalProcessError"
+    }
+  }
+}

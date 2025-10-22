@@ -1,0 +1,8 @@
+{
+  "CloudOpsAgent-dev": {
+    "ApiGatewayUrl": "https://j4mxjtyax5.execute-api.us-east-1.amazonaws.com/prod/",
+    "ApprovalTopicArn": "arn:aws:sns:us-east-1:190028274180:cloudops-approvals-dev",
+    "MetricsTableName": "cloudops-metrics-dev",
+    "CloudOpsApiEndpointB0A6D70F": "https://j4mxjtyax5.execute-api.us-east-1.amazonaws.com/prod/"
+  }
+}

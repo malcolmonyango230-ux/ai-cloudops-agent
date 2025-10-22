@@ -1,0 +1,60 @@
+{
+  "environment": "prod",
+  "region": "us-east-1",
+  "automationLevel": "FULL",
+  "costThreshold": 1000.0,
+  "performanceThreshold": {
+    "cpuUtilization": 75.0,
+    "memoryUtilization": 80.0,
+    "diskUtilization": 80.0
+  },
+  "securityPolicies": [
+    "require-encryption-at-rest",
+    "require-encryption-in-transit",
+    "least-privilege-access",
+    "enable-cloudtrail-logging",
+    "enable-vpc-flow-logs"
+  ],
+  "notificationSettings": {
+    "emailEndpoints": ["ops@company.com", "alerts@company.com"],
+    "slackWebhook": "https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK",
+    "alertLevels": ["ERROR", "CRITICAL"]
+  },
+  "approvalWorkflows": [
+    {
+      "workflowId": "critical-changes",
+      "name": "Critical Infrastructure Changes",
+      "triggerConditions": [
+        {
+          "field": "riskLevel",
+          "operator": "EQUALS",
+          "value": "HIGH"
+        },
+        {
+          "field": "estimatedSavings",
+          "operator": "GREATER_THAN",
+          "value": 2000
+        }
+      ],
+      "approvers": ["ops-lead@company.com", "engineering-director@company.com"],
+      "timeoutMinutes": 30,
+      "escalationPath": ["cto@company.com"]
+    }
+  ],
+  "bedrockConfig": {
+    "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+    "temperature": 0.05,
+    "maxTokens": 4000
+  },
+  "dataRetention": {
+    "metricsRetentionDays": 90,
+    "auditLogRetentionDays": 365,
+    "configHistoryRetentionDays": 180
+  },
+  "backup": {
+    "enabled": true,
+    "retentionDays": 30,
+    "crossRegionReplication": true,
+    "replicationRegion": "us-west-2"
+  }
+}

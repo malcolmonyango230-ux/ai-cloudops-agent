@@ -1,0 +1,231 @@
+{
+  "Comment": "Action validation workflow with comprehensive safety checks and dry-run capabilities",
+  "StartAt": "InitializeValidation",
+  "States": {
+    "InitializeValidation": {
+      "Type": "Pass",
+      "Parameters": {
+        "validationId.$": "States.UUID()",
+        "timestamp.$": "$$.State.EnteredTime",
+        "action.$": "$.action",
+        "resourceId.$": "$.resourceId",
+        "dryRun.$": "$.dryRun"
+      },
+      "ResultPath": "$.validation",
+      "Next": "ValidateActionType"
+    },
+    "ValidateActionType": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ActionValidationLambdaArn}",
+        "Payload": {
+          "validationType": "ACTION_TYPE",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "validationId.$": "$.validation.validationId"
+        }
+      },
+      "ResultPath": "$.actionTypeValidation",
+      "Next": "CheckActionTypeValid",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ValidationError",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckActionTypeValid": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.actionTypeValidation.Payload.valid",
+          "BooleanEquals": false,
+          "Next": "ValidationFailed"
+        }
+      ],
+      "Default": "ValidateResourceState"
+    },
+    "ValidateResourceState": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ActionValidationLambdaArn}",
+        "Payload": {
+          "validationType": "RESOURCE_STATE",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "validationId.$": "$.validation.validationId"
+        }
+      },
+      "ResultPath": "$.resourceStateValidation",
+      "Next": "CheckResourceStateValid",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ValidationError",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckResourceStateValid": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.resourceStateValidation.Payload.valid",
+          "BooleanEquals": false,
+          "Next": "ValidationFailed"
+        }
+      ],
+      "Default": "ValidateSecurityConstraints"
+    },
+    "ValidateSecurityConstraints": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ActionValidationLambdaArn}",
+        "Payload": {
+          "validationType": "SECURITY_CONSTRAINTS",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "validationId.$": "$.validation.validationId"
+        }
+      },
+      "ResultPath": "$.securityValidation",
+      "Next": "CheckSecurityValid",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ValidationError",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckSecurityValid": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.securityValidation.Payload.valid",
+          "BooleanEquals": false,
+          "Next": "ValidationFailed"
+        }
+      ],
+      "Default": "CheckDryRunMode"
+    },
+    "CheckDryRunMode": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.dryRun",
+          "BooleanEquals": true,
+          "Next": "PerformDryRun"
+        }
+      ],
+      "Default": "ValidationSucceeded"
+    },
+    "PerformDryRun": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ActionValidationLambdaArn}",
+        "Payload": {
+          "validationType": "DRY_RUN",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "validationId.$": "$.validation.validationId"
+        }
+      },
+      "ResultPath": "$.dryRunResult",
+      "Next": "ValidationSucceeded",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "DryRunFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ValidationSucceeded": {
+      "Type": "Pass",
+      "Parameters": {
+        "validationResult": {
+          "success": true,
+          "validationId.$": "$.validation.validationId",
+          "actionTypeValid.$": "$.actionTypeValidation.Payload.valid",
+          "resourceStateValid.$": "$.resourceStateValidation.Payload.valid",
+          "securityValid.$": "$.securityValidation.Payload.valid",
+          "dryRunResult.$": "$.dryRunResult.Payload",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ValidationFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "validationResult": {
+          "success": false,
+          "validationId.$": "$.validation.validationId",
+          "errors": [
+            "$.actionTypeValidation.Payload.error",
+            "$.resourceStateValidation.Payload.error",
+            "$.securityValidation.Payload.error"
+          ],
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "DryRunFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "validationResult": {
+          "success": false,
+          "validationId.$": "$.validation.validationId",
+          "error": "Dry run simulation failed",
+          "details.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ValidationError": {
+      "Type": "Fail",
+      "Cause": "Validation process encountered an error",
+      "Error": "ValidationProcessError"
+    }
+  }
+}

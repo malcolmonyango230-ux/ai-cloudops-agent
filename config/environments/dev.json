@@ -1,0 +1,41 @@
+{
+  "environment": "dev",
+  "region": "us-east-1",
+  "automationLevel": "APPROVAL_REQUIRED",
+  "costThreshold": 100.0,
+  "performanceThreshold": {
+    "cpuUtilization": 80.0,
+    "memoryUtilization": 85.0,
+    "diskUtilization": 85.0
+  },
+  "securityPolicies": [
+    "require-encryption-at-rest",
+    "require-encryption-in-transit",
+    "least-privilege-access"
+  ],
+  "notificationSettings": {
+    "emailEndpoints": ["devops@company.com"],
+    "alertLevels": ["WARNING", "ERROR", "CRITICAL"]
+  },
+  "approvalWorkflows": [
+    {
+      "workflowId": "high-cost-changes",
+      "name": "High Cost Impact Changes",
+      "triggerConditions": [
+        {
+          "field": "estimatedSavings",
+          "operator": "GREATER_THAN",
+          "value": 500
+        }
+      ],
+      "approvers": ["devops-lead@company.com"],
+      "timeoutMinutes": 60,
+      "escalationPath": ["engineering-manager@company.com"]
+    }
+  ],
+  "bedrockConfig": {
+    "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+    "temperature": 0.1,
+    "maxTokens": 4000
+  }
+}

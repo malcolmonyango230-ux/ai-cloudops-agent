@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI CloudOps Agent - Bedrock Integration Demo</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            border-radius: 15px;
+            margin-bottom: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+        
+        .header h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        
+        .header p {
+            font-size: 1.2rem;
+            opacity: 0.9;
+            margin-bottom: 20px;
+        }
+        
+        .status-badges {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        
+        .badge {
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+        
+        .badge.active { background: #4caf50; }
+        .badge.demo { background: #ff9800; }
+        .badge.ai { background: #2196f3; }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        
+        .card {
+            background: white;
+            border-radius: 15px;
+            padding: 25px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.1);
+            transition: transform 0.3s ease;
+        }
+        
+        .card:hover {
+            transform: translateY(-5px);
+        }
+        
+        .card h3 {
+            color: #333;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .metric {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 8px;
+        }
+        
+        .metric-value {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #667eea;
+        }
+        
+        .ai-controls {
+            background: white;
+            border-radius: 15px;
+            padding: 25px;
+            margin-bottom: 20px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.1);
+        }
+        
+        .ai-button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            border-radius: 25px;
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-right: 15px;
+        }
+        
+        .ai-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        
+        .ai-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        .progress-bar {
+            width: 100%;
+            height: 8px;
+            background: #e0e0e0;
+            border-radius: 4px;
+            overflow: hidden;
+            margin: 15px 0;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            border-radius: 4px;
+            transition: width 0.3s ease;
+        }
+        
+        .decisions-container {
+            background: white;
+            border-radius: 15px;
+            padding: 25px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.1);
+        }
+        
+        .decision-card {
+            border: 1px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 15px;
+            transition: all 0.3s ease;
+        }
+        
+        .decision-card:hover {
+            border-color: #667eea;
+            box-shadow: 0 3px 10px rgba(102, 126, 234, 0.1);
+        }
+        
+        .decision-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 15px;
+        }
+        
+        .decision-title {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 5px;
+        }
+        
+        .decision-badges {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        
+        .priority-critical { background: #f44336; color: white; }
+        .priority-high { background: #ff9800; color: white; }
+        .priority-medium { background: #2196f3; color: white; }
+        .priority-low { background: #4caf50; color: white; }
+        
+        .confidence-bar {
+            width: 100px;
+            height: 6px;
+            background: #e0e0e0;
+            border-radius: 3px;
+            overflow: hidden;
+        }
+        
+        .confidence-fill {
+            height: 100%;
+            background: #4caf50;
+            border-radius: 3px;
+        }
+        
+        .decision-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        
+        .action-btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: all 0.3s ease;
+        }
+        
+        .btn-approve {
+            background: #4caf50;
+            color: white;
+        }
+        
+        .btn-execute {
+            background: #2196f3;
+            color: white;
+        }
+        
+        .btn-view {
+            background: #f5f5f5;
+            color: #333;
+            border: 1px solid #ddd;
+        }
+        
+        .action-btn:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+        }
+        
+        .alert {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+        
+        .alert-info {
+            background: #e3f2fd;
+            border-left: 4px solid #2196f3;
+            color: #1976d2;
+        }
+        
+        .alert-success {
+            background: #e8f5e8;
+            border-left: 4px solid #4caf50;
+            color: #388e3c;
+        }
+        
+        .spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .capabilities-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 20px;
+            margin-top: 20px;
+        }
+        
+        .capability-card {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.1);
+        }
+        
+        .capability-icon {
+            font-size: 3rem;
+            margin-bottom: 15px;
+        }
+        
+        .reasoning-section {
+            background: #f8f9fa;
+            border-radius: 8px;
+            padding: 15px;
+            margin: 15px 0;
+        }
+        
+        .execution-steps {
+            list-style: none;
+            padding: 0;
+        }
+        
+        .execution-steps li {
+            padding: 8px 0;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .execution-steps li:last-child {
+            border-bottom: none;
+        }
+        
+        .step-number {
+            background: #667eea;
+            color: white;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <div class="header">
+            <h1>🤖 AI CloudOps Agent</h1>
+            <p>Autonomous AWS Infrastructure Optimization with Amazon Bedrock AI</p>
+            <div class="status-badges">
+                <span class="badge active">Agent Active</span>
+                <span class="badge demo">Demo Mode</span>
+                <span class="badge ai">Mock Bedrock AI</span>
+            </div>
+        </div>
+
+        <!-- Stats Grid -->
+        <div class="stats-grid">
+            <div class="card">
+                <h3>🎯 Agent Performance</h3>
+                <div class="metric">
+                    <span>Decisions Today</span>
+                    <span class="metric-value" id="decisionsToday">0</span>
+                </div>
+                <div class="metric">
+                    <span>Actions Executed</span>
+                    <span class="metric-value" id="actionsExecuted">0</span>
+                </div>
+                <div class="metric">
+                    <span>Success Rate</span>
+                    <span class="metric-value">94%</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>💰 Cost Optimization</h3>
+                <div class="metric">
+                    <span>Monthly Savings</span>
+                    <span class="metric-value">$2,340</span>
+                </div>
+                <div class="metric">
+                    <span>YTD Savings</span>
+                    <span class="metric-value">$18,750</span>
+                </div>
+                <div class="metric">
+                    <span>Opportunities</span>
+                    <span class="metric-value" id="opportunities">0</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>🔒 Security & Compliance</h3>
+                <div class="metric">
+                    <span>Security Score</span>
+                    <span class="metric-value">87%</span>
+                </div>
+                <div class="metric">
+                    <span>Compliance Issues</span>
+                    <span class="metric-value" id="complianceIssues">0</span>
+                </div>
+                <div class="metric">
+                    <span>Auto-Remediated</span>
+                    <span class="metric-value">156</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>⚡ Performance</h3>
+                <div class="metric">
+                    <span>Response Time</span>
+                    <span class="metric-value">2.3s</span>
+                </div>
+                <div class="metric">
+                    <span>Confidence Score</span>
+                    <span class="metric-value">85%</span>
+                </div>
+                <div class="metric">
+                    <span>Learning Progress</span>
+                    <span class="metric-value">67%</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- AI Controls -->
+        <div class="ai-controls">
+            <h3>🧠 AI Analysis Engine</h3>
+            <p>Powered by Mock Amazon Bedrock Claude 3 Sonnet for intelligent decision-making</p>
+            
+            <div class="alert alert-info">
+                <strong>Demo Mode:</strong> This is a simulation of Amazon Bedrock AI capabilities. 
+                Real AI analysis requires Bedrock model access configuration.
+            </div>
+
+            <button class="ai-button" onclick="triggerAIAnalysis()" id="analyzeBtn">
+                🚀 Trigger AI Analysis
+            </button>
+            <button class="ai-button" onclick="refreshDecisions()">
+                🔄 Refresh Decisions
+            </button>
+
+            <div id="analysisProgress" style="display: none;">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+                </div>
+                <p>🤖 AI Agent is analyzing your AWS infrastructure...</p>
+            </div>
+        </div>
+
+        <!-- AI Decisions -->
+        <div class="decisions-container">
+            <h3>🎯 AI Agent Decisions & Recommendations</h3>
+            <div id="decisionsContainer">
+                <div class="alert alert-info">
+                    <strong>🤖 Ready for AI Analysis</strong><br>
+                    No AI decisions available yet. Click "Trigger AI Analysis" to start the autonomous analysis process.
+                    The AI will scan your AWS resources and generate intelligent recommendations for:
+                    <ul style="margin-top: 10px;">
+                        <li>💰 Cost optimization opportunities</li>
+                        <li>🔒 Security compliance improvements</li>
+                        <li>⚡ Performance optimization suggestions</li>
+                        <li>🛡️ Reliability enhancements</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <!-- AI Capabilities -->
+        <div class="card" style="margin-top: 20px;">
+            <h3>🧠 AI Agent Capabilities (Amazon Bedrock Integration)</h3>
+            <div class="capabilities-grid">
+                <div class="capability-card">
+                    <div class="capability-icon">🧠</div>
+                    <h4>Reasoning Engine</h4>
+                    <p>Uses Claude 3 Sonnet for intelligent decision-making and cost optimization analysis</p>
+                </div>
+                <div class="capability-card">
+                    <div class="capability-icon">🤖</div>
+                    <h4>Autonomous Actions</h4>
+                    <p>Executes approved recommendations automatically with human oversight</p>
+                </div>
+                <div class="capability-card">
+                    <div class="capability-icon">☁️</div>
+                    <h4>Multi-Service Integration</h4>
+                    <p>Integrates with EC2, RDS, S3, CloudWatch, and Cost Explorer APIs</p>
+                </div>
+                <div class="capability-card">
+                    <div class="capability-icon">🔒</div>
+                    <h4>Security & Compliance</h4>
+                    <p>Continuous monitoring with automated compliance checking and remediation</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Mock API base URL - replace with your actual API Gateway URL
+        const API_BASE_URL = 'https://j4mxjtyax5.execute-api.us-east-1.amazonaws.com/prod/v1';
+        
+        let decisions = [];
+        let isAnalyzing = false;
+
+        // Mock AI decisions for demo
+        const mockDecisions = [
+            {
+                id: 'ec2-demo-1',
+                type: 'cost-optimization',
+                title: 'Downsize underutilized EC2 instance i-1234567890abcdef0',
+                description: 'Instance i-1234567890abcdef0 (t3.large) has been running with 15% CPU utilization. Consider downsizing to save costs.',
+                reasoning: 'Based on CloudWatch metrics analysis, this t3.large instance has consistently low CPU utilization (15% average over 7 days). The workload appears suitable for a smaller instance type, which could reduce costs by approximately 30-50% while maintaining performance.',
+                confidence: 0.87,
+                priority: 'medium',
+                estimatedSavings: 85,
+                riskLevel: 'low',
+                autonomousAction: false,
+                humanApprovalRequired: true,
+                status: 'ready',
+                createdAt: new Date().toISOString(),
+                resourceId: 'i-1234567890abcdef0',
+                resourceType: 'EC2',
+                bedrockModelUsed: 'claude-3-sonnet-mock',
+                executionSteps: [
+                    'Create AMI snapshot of current instance',
+                    'Launch new t3.medium instance from AMI',
+                    'Update load balancer targets',
+                    'Terminate original instance after validation',
+                    'Monitor performance for 24 hours'
+                ]
+            },
+            {
+                id: 'rds-demo-1',
+                type: 'security',
+                title: 'Enable Multi-AZ for RDS instance myapp-database',
+                description: 'RDS instance myapp-database is not configured for Multi-AZ deployment, creating a single point of failure.',
+                reasoning: 'This db.t3.medium RDS instance lacks Multi-AZ configuration, which means it has no automatic failover capability. Enabling Multi-AZ will provide high availability and automatic failover in case of infrastructure failures, with minimal performance impact.',
+                confidence: 0.95,
+                priority: 'high',
+                estimatedSavings: 0,
+                riskLevel: 'low',
+                autonomousAction: false,
+                humanApprovalRequired: true,
+                status: 'ready',
+                createdAt: new Date().toISOString(),
+                resourceId: 'myapp-database',
+                resourceType: 'RDS',
+                bedrockModelUsed: 'claude-3-sonnet-mock',
+                executionSteps: [
+                    'Schedule maintenance window',
+                    'Enable Multi-AZ deployment',
+                    'Monitor failover capability',
+                    'Update monitoring alerts',
+                    'Document new configuration'
+                ]
+            },
+            {
+                id: 's3-demo-1',
+                type: 'security',
+                title: 'Enable encryption for S3 bucket my-app-logs',
+                description: 'S3 bucket my-app-logs does not have default encryption enabled.',
+                reasoning: 'S3 bucket encryption is a fundamental security control. This bucket lacks default encryption, meaning objects stored without explicit encryption remain unprotected. Enabling AES-256 or KMS encryption will secure all objects with no application changes required.',
+                confidence: 0.99,
+                priority: 'high',
+                estimatedSavings: 0,
+                riskLevel: 'low',
+                autonomousAction: true,
+                humanApprovalRequired: false,
+                status: 'ready',
+                createdAt: new Date().toISOString(),
+                resourceId: 'my-app-logs',
+                resourceType: 'S3',
+                bedrockModelUsed: 'claude-3-sonnet-mock',
+                executionSteps: [
+                    'Enable default AES-256 encryption',
+                    'Apply bucket policy for encryption enforcement',
+                    'Verify existing objects remain accessible',
+                    'Update monitoring for encryption compliance'
+                ]
+            }
+        ];
+
+        async function triggerAIAnalysis() {
+            if (isAnalyzing) return;
+            
+            isAnalyzing = true;
+            const analyzeBtn = document.getElementById('analyzeBtn');
+            const progressDiv = document.getElementById('analysisProgress');
+            const progressFill = document.getElementById('progressFill');
+            
+            analyzeBtn.innerHTML = '<span class="spinner"></span> Analyzing...';
+            analyzeBtn.disabled = true;
+            progressDiv.style.display = 'block';
+            
+            // Simulate analysis progress
+            let progress = 0;
+            const progressInterval = setInterval(() => {
+                progress += Math.random() * 20;
+                if (progress > 100) progress = 100;
+                progressFill.style.width = progress + '%';
+                
+                if (progress >= 100) {
+                    clearInterval(progressInterval);
+                    setTimeout(() => {
+                        // Add mock decisions
+                        decisions = [...mockDecisions];
+                        renderDecisions();
+                        updateStats();
+                        
+                        // Reset UI
+                        analyzeBtn.innerHTML = '🚀 Trigger AI Analysis';
+                        analyzeBtn.disabled = false;
+                        progressDiv.style.display = 'none';
+                        progressFill.style.width = '0%';
+                        isAnalyzing = false;
+                        
+                        // Show success message
+                        showSuccessMessage();
+                    }, 1000);
+                }
+            }, 200);
+        }
+
+        function refreshDecisions() {
+            renderDecisions();
+            updateStats();
+        }
+
+        function renderDecisions() {
+            const container = document.getElementById('decisionsContainer');
+            
+            if (decisions.length === 0) {
+                container.innerHTML = `
+                    <div class="alert alert-info">
+                        <strong>🤖 Ready for AI Analysis</strong><br>
+                        No AI decisions available yet. Click "Trigger AI Analysis" to start the autonomous analysis process.
+                        The AI will scan your AWS resources and generate intelligent recommendations for:
+                        <ul style="margin-top: 10px;">
+                            <li>💰 Cost optimization opportunities</li>
+                            <li>🔒 Security compliance improvements</li>
+                            <li>⚡ Performance optimization suggestions</li>
+                            <li>🛡️ Reliability enhancements</li>
+                        </ul>
+                    </div>
+                `;
+                return;
+            }
+
+            const decisionsHTML = decisions.map(decision => `
+                <div class="decision-card">
+                    <div class="decision-header">
+                        <div>
+                            <div class="decision-title">${decision.title}</div>
+                            <div class="decision-badges">
+                                <span class="badge priority-${decision.priority}">${decision.priority.toUpperCase()}</span>
+                                <span class="badge">${decision.status.replace('_', ' ').toUpperCase()}</span>
+                                ${decision.autonomousAction ? '<span class="badge ai">AUTONOMOUS</span>' : ''}
+                            </div>
+                        </div>
+                        <div style="text-align: right;">
+                            ${decision.estimatedSavings > 0 ? `<div style="font-size: 1.2rem; font-weight: bold; color: #4caf50;">$${decision.estimatedSavings}/mo</div>` : ''}
+                            <div style="font-size: 0.9rem; color: #666;">${decision.resourceType}: ${decision.resourceId}</div>
+                        </div>
+                    </div>
+                    
+                    <p style="margin-bottom: 15px; color: #666;">${decision.description}</p>
+                    
+                    <div class="reasoning-section">
+                        <strong>🧠 AI Reasoning:</strong><br>
+                        ${decision.reasoning}
+                    </div>
+                    
+                    <div style="margin: 15px 0;">
+                        <strong>📋 Execution Steps:</strong>
+                        <ol class="execution-steps">
+                            ${decision.executionSteps.map((step, index) => `
+                                <li>
+                                    <span class="step-number">${index + 1}</span>
+                                    ${step}
+                                </li>
+                            `).join('')}
+                        </ol>
+                    </div>
+                    
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 15px;">
+                        <div>
+                            <strong>Confidence:</strong>
+                            <div class="confidence-bar" style="display: inline-block; margin-left: 10px;">
+                                <div class="confidence-fill" style="width: ${decision.confidence * 100}%"></div>
+                            </div>
+                            <span style="margin-left: 5px;">${(decision.confidence * 100).toFixed(0)}%</span>
+                        </div>
+                        <div>
+                            <span style="font-size: 0.9rem; color: #666;">Model: ${decision.bedrockModelUsed}</span>
+                        </div>
+                    </div>
+                    
+                    <div class="decision-actions">
+                        <button class="action-btn btn-view" onclick="viewDecision('${decision.id}')">
+                            👁️ View Details
+                        </button>
+                        ${decision.humanApprovalRequired && decision.status === 'ready' ? `
+                            <button class="action-btn btn-approve" onclick="approveDecision('${decision.id}')">
+                                ✅ Approve
+                            </button>
+                        ` : ''}
+                        ${decision.autonomousAction && decision.status === 'ready' ? `
+                            <button class="action-btn btn-execute" onclick="executeDecision('${decision.id}')">
+                                🚀 Execute
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `).join('');
+
+            container.innerHTML = decisionsHTML;
+        }
+
+        function updateStats() {
+            document.getElementById('decisionsToday').textContent = decisions.length;
+            document.getElementById('actionsExecuted').textContent = decisions.filter(d => d.status === 'completed').length;
+            document.getElementById('opportunities').textContent = decisions.filter(d => d.estimatedSavings > 0).length;
+            document.getElementById('complianceIssues').textContent = decisions.filter(d => d.type === 'security').length;
+        }
+
+        function viewDecision(id) {
+            const decision = decisions.find(d => d.id === id);
+            if (decision) {
+                alert(`AI Decision Details:\n\nTitle: ${decision.title}\n\nReasoning: ${decision.reasoning}\n\nConfidence: ${(decision.confidence * 100).toFixed(0)}%\n\nRisk Level: ${decision.riskLevel}`);
+            }
+        }
+
+        function approveDecision(id) {
+            const decisionIndex = decisions.findIndex(d => d.id === id);
+            if (decisionIndex !== -1) {
+                decisions[decisionIndex].status = 'approved';
+                renderDecisions();
+                showSuccessMessage('Decision approved! Ready for execution.');
+            }
+        }
+
+        function executeDecision(id) {
+            const decisionIndex = decisions.findIndex(d => d.id === id);
+            if (decisionIndex !== -1) {
+                decisions[decisionIndex].status = 'executing';
+                renderDecisions();
+                
+                // Simulate execution
+                setTimeout(() => {
+                    decisions[decisionIndex].status = 'completed';
+                    renderDecisions();
+                    updateStats();
+                    showSuccessMessage('Action executed successfully!');
+                }, 3000);
+            }
+        }
+
+        function showSuccessMessage(message = 'AI analysis completed successfully!') {
+            const container = document.getElementById('decisionsContainer');
+            const successAlert = document.createElement('div');
+            successAlert.className = 'alert alert-success';
+            successAlert.innerHTML = `<strong>✅ Success:</strong> ${message}`;
+            container.insertBefore(successAlert, container.firstChild);
+            
+            setTimeout(() => {
+                successAlert.remove();
+            }, 5000);
+        }
+
+        // Initialize the demo
+        document.addEventListener('DOMContentLoaded', function() {
+            updateStats();
+        });
+    </script>
+</body>
+</html>

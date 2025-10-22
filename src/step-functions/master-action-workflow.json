@@ -1,0 +1,391 @@
+{
+  "Comment": "Master workflow orchestrating validation, approval, and execution with comprehensive error handling",
+  "StartAt": "InitializeMasterWorkflow",
+  "States": {
+    "InitializeMasterWorkflow": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowId.$": "States.UUID()",
+        "timestamp.$": "$$.State.EnteredTime",
+        "action.$": "$.action",
+        "resourceId.$": "$.resourceId",
+        "parameters.$": "$.parameters",
+        "requester.$": "$.requester",
+        "urgency.$": "$.urgency",
+        "dryRun.$": "$.dryRun",
+        "rollbackEnabled": true
+      },
+      "ResultPath": "$.workflow",
+      "Next": "ExecuteValidationWorkflow"
+    },
+    "ExecuteValidationWorkflow": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::states:startExecution.sync",
+      "Parameters": {
+        "StateMachineArn": "${ValidationWorkflowArn}",
+        "Input": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "parameters.$": "$.parameters",
+          "dryRun.$": "$.dryRun",
+          "workflowId.$": "$.workflow.workflowId"
+        }
+      },
+      "ResultPath": "$.validationResult",
+      "Next": "CheckValidationSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ExecutionLimitExceeded", "States.ExecutionDoesNotExist"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ValidationWorkflowFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckValidationSuccess": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validationResult.Output.validationResult.success",
+          "BooleanEquals": false,
+          "Next": "ValidationFailed"
+        },
+        {
+          "Variable": "$.dryRun",
+          "BooleanEquals": true,
+          "Next": "DryRunCompleted"
+        }
+      ],
+      "Default": "DetermineApprovalRequirement"
+    },
+    "DryRunCompleted": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": true,
+          "type": "DRY_RUN",
+          "workflowId.$": "$.workflow.workflowId",
+          "validationResult.$": "$.validationResult.Output.validationResult",
+          "message": "Dry run completed successfully",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "DetermineApprovalRequirement": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ApprovalWorkflowLambdaArn}",
+        "Payload": {
+          "operation": "DETERMINE_APPROVAL_REQUIREMENT",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "validationResult.$": "$.validationResult.Output.validationResult",
+          "urgency.$": "$.urgency"
+        }
+      },
+      "ResultPath": "$.approvalRequirement",
+      "Next": "CheckApprovalRequired",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ApprovalDeterminationFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckApprovalRequired": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.approvalRequirement.Payload.required",
+          "BooleanEquals": true,
+          "Next": "ExecuteApprovalWorkflow"
+        }
+      ],
+      "Default": "ExecuteActionWorkflow"
+    },
+    "ExecuteApprovalWorkflow": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::states:startExecution.sync",
+      "Parameters": {
+        "StateMachineArn": "${ApprovalWorkflowArn}",
+        "Input": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "riskLevel.$": "$.approvalRequirement.Payload.riskLevel",
+          "estimatedImpact.$": "$.approvalRequirement.Payload.estimatedImpact",
+          "requester.$": "$.requester",
+          "urgency.$": "$.urgency",
+          "workflowId.$": "$.workflow.workflowId"
+        }
+      },
+      "ResultPath": "$.approvalResult",
+      "Next": "CheckApprovalGranted",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ExecutionLimitExceeded", "States.ExecutionDoesNotExist"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ApprovalWorkflowFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckApprovalGranted": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.approvalResult.Output.approvalResult.approved",
+          "BooleanEquals": false,
+          "Next": "ApprovalDenied"
+        }
+      ],
+      "Default": "ExecuteActionWorkflow"
+    },
+    "ExecuteActionWorkflow": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::states:startExecution.sync",
+      "Parameters": {
+        "StateMachineArn": "${ActionExecutionWorkflowArn}",
+        "Input": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "parameters.$": "$.parameters",
+          "rollbackEnabled.$": "$.rollbackEnabled",
+          "workflowId.$": "$.workflow.workflowId",
+          "approvalResult.$": "$.approvalResult.Output.approvalResult"
+        }
+      },
+      "ResultPath": "$.executionResult",
+      "Next": "CheckExecutionSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.ExecutionLimitExceeded", "States.ExecutionDoesNotExist"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ExecutionWorkflowFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckExecutionSuccess": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.executionResult.Output.executionResult.success",
+          "BooleanEquals": true,
+          "Next": "WorkflowSucceeded"
+        }
+      ],
+      "Default": "ExecutionFailed"
+    },
+    "WorkflowSucceeded": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "RecordWorkflowSuccess",
+          "States": {
+            "RecordWorkflowSuccess": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${WorkflowMetricsLambdaArn}",
+                "Payload": {
+                  "operation": "RECORD_WORKFLOW_SUCCESS",
+                  "workflowId.$": "$.workflow.workflowId",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "validationResult.$": "$.validationResult.Output.validationResult",
+                  "approvalResult.$": "$.approvalResult.Output.approvalResult",
+                  "executionResult.$": "$.executionResult.Output.executionResult"
+                }
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "MetricsRecordingFailed"
+                }
+              ]
+            },
+            "MetricsRecordingFailed": {
+              "Type": "Pass",
+              "Result": "Metrics recording failed but workflow succeeded",
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SendWorkflowSuccessNotification",
+          "States": {
+            "SendWorkflowSuccessNotification": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish",
+              "Parameters": {
+                "TopicArn": "${WorkflowSuccessTopicArn}",
+                "Message": {
+                  "status": "WORKFLOW_SUCCESS",
+                  "workflowId.$": "$.workflow.workflowId",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "executionResult.$": "$.executionResult.Output.executionResult",
+                  "timestamp.$": "$$.State.EnteredTime"
+                },
+                "Subject": "CloudOps Agent - Workflow Completed Successfully"
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "NotificationFailed"
+                }
+              ]
+            },
+            "NotificationFailed": {
+              "Type": "Pass",
+              "Result": "Notification failed but workflow succeeded",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "FinalSuccess"
+    },
+    "FinalSuccess": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": true,
+          "workflowId.$": "$.workflow.workflowId",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "validationResult.$": "$.validationResult.Output.validationResult",
+          "approvalResult.$": "$.approvalResult.Output.approvalResult",
+          "executionResult.$": "$.executionResult.Output.executionResult",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ValidationFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Action validation failed",
+          "workflowId.$": "$.workflow.workflowId",
+          "validationResult.$": "$.validationResult.Output.validationResult",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ApprovalDenied": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Action approval denied",
+          "workflowId.$": "$.workflow.workflowId",
+          "approvalResult.$": "$.approvalResult.Output.approvalResult",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ExecutionFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Action execution failed",
+          "workflowId.$": "$.workflow.workflowId",
+          "executionResult.$": "$.executionResult.Output.executionResult",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ValidationWorkflowFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Validation workflow failed",
+          "workflowId.$": "$.workflow.workflowId",
+          "details.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ApprovalWorkflowFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Approval workflow failed",
+          "workflowId.$": "$.workflow.workflowId",
+          "details.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ExecutionWorkflowFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Execution workflow failed",
+          "workflowId.$": "$.workflow.workflowId",
+          "details.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ApprovalDeterminationFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "workflowResult": {
+          "success": false,
+          "error": "Failed to determine approval requirements",
+          "workflowId.$": "$.workflow.workflowId",
+          "details.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    }
+  }
+}

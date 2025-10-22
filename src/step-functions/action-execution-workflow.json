@@ -1,0 +1,477 @@
+{
+  "Comment": "Main action execution workflow with rollback capabilities",
+  "StartAt": "InitializeExecution",
+  "States": {
+    "InitializeExecution": {
+      "Type": "Pass",
+      "Parameters": {
+        "executionId.$": "States.UUID()",
+        "timestamp.$": "$$.State.EnteredTime",
+        "action.$": "$.action",
+        "resourceId.$": "$.resourceId",
+        "parameters.$": "$.parameters",
+        "rollbackEnabled.$": "$.rollbackEnabled"
+      },
+      "ResultPath": "$.execution",
+      "Next": "CreateRollbackSnapshot"
+    },
+    "CreateRollbackSnapshot": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.rollbackEnabled",
+          "BooleanEquals": true,
+          "Next": "CapturePreExecutionState"
+        }
+      ],
+      "Default": "RouteToExecutor"
+    },
+    "CapturePreExecutionState": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackManagerLambdaArn}",
+        "Payload": {
+          "operation": "CAPTURE_STATE",
+          "resourceId.$": "$.resourceId",
+          "action.$": "$.action",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "ResultPath": "$.rollbackSnapshot",
+      "Next": "RouteToExecutor",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackSnapshotFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "RollbackSnapshotFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "executionResult": {
+          "success": false,
+          "error": "Failed to create rollback snapshot",
+          "details.$": "$.error",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "End": true
+    },
+    "RouteToExecutor": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.action.type",
+              "StringEquals": "EC2"
+            }
+          ],
+          "Next": "ExecuteEC2Action"
+        },
+        {
+          "And": [
+            {
+              "Variable": "$.action.type",
+              "StringEquals": "RDS"
+            }
+          ],
+          "Next": "ExecuteRDSAction"
+        },
+        {
+          "And": [
+            {
+              "Variable": "$.action.type",
+              "StringEquals": "AUTOSCALING"
+            }
+          ],
+          "Next": "ExecuteAutoScalingAction"
+        },
+        {
+          "And": [
+            {
+              "Variable": "$.action.type",
+              "StringEquals": "IAM"
+            }
+          ],
+          "Next": "ExecuteIAMAction"
+        }
+      ],
+      "Default": "UnsupportedActionType"
+    },
+    "ExecuteEC2Action": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${EC2ActionsLambdaArn}",
+        "Payload": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "parameters.$": "$.parameters",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "CheckExecutionSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "HandleExecutionFailure",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteRDSAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RDSActionsLambdaArn}",
+        "Payload": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "parameters.$": "$.parameters",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "CheckExecutionSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "HandleExecutionFailure",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteAutoScalingAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${AutoScalingActionsLambdaArn}",
+        "Payload": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "parameters.$": "$.parameters",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "CheckExecutionSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "HandleExecutionFailure",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteIAMAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${IAMActionsLambdaArn}",
+        "Payload": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "parameters.$": "$.parameters",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "ResultPath": "$.actionResult",
+      "Next": "CheckExecutionSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "HandleExecutionFailure",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "UnsupportedActionType": {
+      "Type": "Pass",
+      "Parameters": {
+        "executionResult": {
+          "success": false,
+          "error": "Unsupported action type",
+          "actionType.$": "$.action.type",
+          "executionId.$": "$.execution.executionId"
+        }
+      },
+      "End": true
+    },
+    "CheckExecutionSuccess": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.actionResult.Payload.success",
+          "BooleanEquals": true,
+          "Next": "ExecutionSucceeded"
+        }
+      ],
+      "Default": "HandleExecutionFailure"
+    },
+    "ExecutionSucceeded": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "RecordSuccessMetrics",
+          "States": {
+            "RecordSuccessMetrics": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${MetricsRecorderLambdaArn}",
+                "Payload": {
+                  "operation": "RECORD_SUCCESS",
+                  "executionId.$": "$.execution.executionId",
+                  "action.$": "$.action",
+                  "result.$": "$.actionResult.Payload"
+                }
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "MetricsRecordingFailed"
+                }
+              ]
+            },
+            "MetricsRecordingFailed": {
+              "Type": "Pass",
+              "Result": "Metrics recording failed but action succeeded",
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SendSuccessNotification",
+          "States": {
+            "SendSuccessNotification": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish",
+              "Parameters": {
+                "TopicArn": "${SuccessNotificationTopicArn}",
+                "Message": {
+                  "status": "SUCCESS",
+                  "executionId.$": "$.execution.executionId",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "result.$": "$.actionResult.Payload",
+                  "timestamp.$": "$$.State.EnteredTime"
+                },
+                "Subject": "CloudOps Agent - Action Executed Successfully"
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "NotificationFailed"
+                }
+              ]
+            },
+            "NotificationFailed": {
+              "Type": "Pass",
+              "Result": "Notification failed but action succeeded",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "FinalSuccess"
+    },
+    "FinalSuccess": {
+      "Type": "Pass",
+      "Parameters": {
+        "executionResult": {
+          "success": true,
+          "executionId.$": "$.execution.executionId",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "result.$": "$.actionResult.Payload",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "HandleExecutionFailure": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.rollbackEnabled",
+          "BooleanEquals": true,
+          "Next": "InitiateRollback"
+        }
+      ],
+      "Default": "ExecutionFailed"
+    },
+    "InitiateRollback": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackManagerLambdaArn}",
+        "Payload": {
+          "operation": "EXECUTE_ROLLBACK",
+          "executionId.$": "$.execution.executionId",
+          "resourceId.$": "$.resourceId",
+          "rollbackSnapshot.$": "$.rollbackSnapshot.Payload"
+        }
+      },
+      "ResultPath": "$.rollbackResult",
+      "Next": "CheckRollbackSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackFailed",
+          "ResultPath": "$.rollbackError"
+        }
+      ]
+    },
+    "CheckRollbackSuccess": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.rollbackResult.Payload.success",
+          "BooleanEquals": true,
+          "Next": "RollbackSucceeded"
+        }
+      ],
+      "Default": "RollbackFailed"
+    },
+    "RollbackSucceeded": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${FailureNotificationTopicArn}",
+        "Message": {
+          "status": "EXECUTION_FAILED_ROLLBACK_SUCCESS",
+          "executionId.$": "$.execution.executionId",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "originalError.$": "$.error",
+          "rollbackResult.$": "$.rollbackResult.Payload",
+          "timestamp.$": "$$.State.EnteredTime"
+        },
+        "Subject": "CloudOps Agent - Action Failed but Rollback Successful"
+      },
+      "Next": "ExecutionFailedWithRollback"
+    },
+    "RollbackFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${CriticalFailureTopicArn}",
+        "Message": {
+          "status": "CRITICAL_FAILURE",
+          "executionId.$": "$.execution.executionId",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "originalError.$": "$.error",
+          "rollbackError.$": "$.rollbackError",
+          "timestamp.$": "$$.State.EnteredTime"
+        },
+        "Subject": "CRITICAL: CloudOps Agent - Action and Rollback Failed"
+      },
+      "Next": "CriticalFailure"
+    },
+    "ExecutionFailedWithRollback": {
+      "Type": "Pass",
+      "Parameters": {
+        "executionResult": {
+          "success": false,
+          "executionId.$": "$.execution.executionId",
+          "error": "Action execution failed but rollback succeeded",
+          "originalError.$": "$.error",
+          "rollbackSuccess": true,
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "ExecutionFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${FailureNotificationTopicArn}",
+        "Message": {
+          "status": "EXECUTION_FAILED",
+          "executionId.$": "$.execution.executionId",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "error.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        },
+        "Subject": "CloudOps Agent - Action Execution Failed"
+      },
+      "Next": "FinalFailure"
+    },
+    "FinalFailure": {
+      "Type": "Pass",
+      "Parameters": {
+        "executionResult": {
+          "success": false,
+          "executionId.$": "$.execution.executionId",
+          "error": "Action execution failed",
+          "details.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "CriticalFailure": {
+      "Type": "Fail",
+      "Cause": "Critical failure - both action execution and rollback failed",
+      "Error": "CriticalExecutionError"
+    }
+  }
+}

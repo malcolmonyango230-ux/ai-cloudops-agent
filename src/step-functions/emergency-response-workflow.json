@@ -1,0 +1,146 @@
+{
+  "Comment": "Emergency response workflow for critical issues requiring immediate action",
+  "StartAt": "AssessEmergency",
+  "States": {
+    "AssessEmergency": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ValidationLambdaArn}",
+        "Payload": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "emergencyMode": true
+        }
+      },
+      "ResultPath": "$.assessmentResult",
+      "Next": "CheckEmergencyLevel",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "EmergencyAssessmentFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckEmergencyLevel": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.assessmentResult.Payload.riskLevel",
+          "StringEquals": "CRITICAL",
+          "Next": "ExecuteImmediateAction"
+        },
+        {
+          "Variable": "$.assessmentResult.Payload.riskLevel",
+          "StringEquals": "HIGH",
+          "Next": "NotifyAndExecute"
+        }
+      ],
+      "Default": "EscalateToNormalWorkflow"
+    },
+    "ExecuteImmediateAction": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "ExecuteEmergencyAction",
+          "States": {
+            "ExecuteEmergencyAction": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${EC2ActionsLambdaArn}",
+                "Payload": {
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "emergencyMode": true
+                }
+              },
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SendEmergencyNotification",
+          "States": {
+            "SendEmergencyNotification": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish",
+              "Parameters": {
+                "TopicArn": "${EmergencyTopicArn}",
+                "Message": {
+                  "alert": "EMERGENCY ACTION EXECUTED",
+                  "action.$": "$.action",
+                  "resourceId.$": "$.resourceId",
+                  "timestamp.$": "$$.State.EnteredTime"
+                },
+                "Subject": "URGENT: CloudOps Emergency Action Executed"
+              },
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "EmergencyActionCompleted"
+    },
+    "NotifyAndExecute": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${AlertTopicArn}",
+        "Message": {
+          "alert": "HIGH PRIORITY ACTION REQUIRED",
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "autoExecuteIn": "60 seconds"
+        },
+        "Subject": "CloudOps High Priority Action"
+      },
+      "Next": "WaitForIntervention"
+    },
+    "WaitForIntervention": {
+      "Type": "Wait",
+      "Seconds": 60,
+      "Next": "ExecuteDelayedAction"
+    },
+    "ExecuteDelayedAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${EC2ActionsLambdaArn}",
+        "Payload.$": "$"
+      },
+      "Next": "EmergencyActionCompleted"
+    },
+    "EscalateToNormalWorkflow": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::states:startExecution",
+      "Parameters": {
+        "StateMachineArn": "${NormalWorkflowArn}",
+        "Input.$": "$"
+      },
+      "End": true
+    },
+    "EmergencyActionCompleted": {
+      "Type": "Pass",
+      "Result": {
+        "status": "EMERGENCY_ACTION_COMPLETED",
+        "message": "Emergency response executed successfully"
+      },
+      "End": true
+    },
+    "EmergencyAssessmentFailed": {
+      "Type": "Fail",
+      "Cause": "Emergency assessment failed",
+      "Error": "EmergencyAssessmentError"
+    }
+  }
+}

@@ -1,0 +1,413 @@
+{
+  "Comment": "Rollback workflow for reversible actions",
+  "StartAt": "InitializeRollback",
+  "States": {
+    "InitializeRollback": {
+      "Type": "Pass",
+      "Parameters": {
+        "rollbackId.$": "States.UUID()",
+        "timestamp.$": "$$.State.EnteredTime",
+        "originalExecutionId.$": "$.originalExecutionId",
+        "resourceId.$": "$.resourceId",
+        "rollbackData.$": "$.rollbackData"
+      },
+      "ResultPath": "$.rollback",
+      "Next": "ValidateRollbackData"
+    },
+    "ValidateRollbackData": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackManagerLambdaArn}",
+        "Payload": {
+          "operation": "VALIDATE_ROLLBACK_DATA",
+          "rollbackData.$": "$.rollbackData",
+          "resourceId.$": "$.resourceId",
+          "rollbackId.$": "$.rollback.rollbackId"
+        }
+      },
+      "ResultPath": "$.validation",
+      "Next": "CheckValidationResult",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackValidationFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckValidationResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validation.Payload.valid",
+          "BooleanEquals": false,
+          "Next": "RollbackValidationFailed"
+        }
+      ],
+      "Default": "DetermineRollbackStrategy"
+    },
+    "DetermineRollbackStrategy": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackManagerLambdaArn}",
+        "Payload": {
+          "operation": "DETERMINE_STRATEGY",
+          "rollbackData.$": "$.rollbackData",
+          "resourceId.$": "$.resourceId",
+          "rollbackId.$": "$.rollback.rollbackId"
+        }
+      },
+      "ResultPath": "$.strategy",
+      "Next": "ExecuteRollbackStrategy",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackStrategyFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteRollbackStrategy": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.strategy.Payload.type",
+          "StringEquals": "STATE_RESTORATION",
+          "Next": "ExecuteStateRestoration"
+        },
+        {
+          "Variable": "$.strategy.Payload.type",
+          "StringEquals": "CONFIGURATION_REVERT",
+          "Next": "ExecuteConfigurationRevert"
+        },
+        {
+          "Variable": "$.strategy.Payload.type",
+          "StringEquals": "RESOURCE_RECREATION",
+          "Next": "ExecuteResourceRecreation"
+        },
+        {
+          "Variable": "$.strategy.Payload.type",
+          "StringEquals": "PARTIAL_ROLLBACK",
+          "Next": "ExecutePartialRollback"
+        }
+      ],
+      "Default": "UnsupportedRollbackStrategy"
+    },
+    "ExecuteStateRestoration": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackExecutorLambdaArn}",
+        "Payload": {
+          "rollbackType": "STATE_RESTORATION",
+          "rollbackData.$": "$.rollbackData",
+          "resourceId.$": "$.resourceId",
+          "rollbackId.$": "$.rollback.rollbackId",
+          "strategy.$": "$.strategy.Payload"
+        }
+      },
+      "ResultPath": "$.rollbackResult",
+      "Next": "CheckRollbackSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackExecutionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteConfigurationRevert": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackExecutorLambdaArn}",
+        "Payload": {
+          "rollbackType": "CONFIGURATION_REVERT",
+          "rollbackData.$": "$.rollbackData",
+          "resourceId.$": "$.resourceId",
+          "rollbackId.$": "$.rollback.rollbackId",
+          "strategy.$": "$.strategy.Payload"
+        }
+      },
+      "ResultPath": "$.rollbackResult",
+      "Next": "CheckRollbackSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackExecutionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteResourceRecreation": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RollbackExecutorLambdaArn}",
+        "Payload": {
+          "rollbackType": "RESOURCE_RECREATION",
+          "rollbackData.$": "$.rollbackData",
+          "resourceId.$": "$.resourceId",
+          "rollbackId.$": "$.rollback.rollbackId",
+          "strategy.$": "$.strategy.Payload"
+        }
+      },
+      "ResultPath": "$.rollbackResult",
+      "Next": "CheckRollbackSuccess",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 2,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackExecutionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecutePartialRollback": {
+      "Type": "Map",
+      "ItemsPath": "$.strategy.Payload.steps",
+      "MaxConcurrency": 1,
+      "Iterator": {
+        "StartAt": "ExecuteRollbackStep",
+        "States": {
+          "ExecuteRollbackStep": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${RollbackExecutorLambdaArn}",
+              "Payload": {
+                "rollbackType": "PARTIAL_STEP",
+                "step.$": "$",
+                "resourceId.$": "$.resourceId",
+                "rollbackId.$": "$.rollback.rollbackId"
+              }
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.rollbackResult",
+      "Next": "CheckPartialRollbackSuccess",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "RollbackExecutionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckPartialRollbackSuccess": {
+      "Type": "Pass",
+      "Parameters": {
+        "success": true,
+        "rollbackType": "PARTIAL_ROLLBACK",
+        "steps.$": "$.rollbackResult",
+        "rollbackId.$": "$.rollback.rollbackId"
+      },
+      "ResultPath": "$.rollbackResult",
+      "Next": "RollbackSucceeded"
+    },
+    "UnsupportedRollbackStrategy": {
+      "Type": "Pass",
+      "Parameters": {
+        "rollbackResult": {
+          "success": false,
+          "error": "Unsupported rollback strategy",
+          "strategy.$": "$.strategy.Payload.type",
+          "rollbackId.$": "$.rollback.rollbackId"
+        }
+      },
+      "End": true
+    },
+    "CheckRollbackSuccess": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.rollbackResult.Payload.success",
+          "BooleanEquals": true,
+          "Next": "RollbackSucceeded"
+        }
+      ],
+      "Default": "RollbackExecutionFailed"
+    },
+    "RollbackSucceeded": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "RecordRollbackSuccess",
+          "States": {
+            "RecordRollbackSuccess": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${MetricsRecorderLambdaArn}",
+                "Payload": {
+                  "operation": "RECORD_ROLLBACK_SUCCESS",
+                  "rollbackId.$": "$.rollback.rollbackId",
+                  "originalExecutionId.$": "$.originalExecutionId",
+                  "resourceId.$": "$.resourceId",
+                  "result.$": "$.rollbackResult"
+                }
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "MetricsRecordingFailed"
+                }
+              ]
+            },
+            "MetricsRecordingFailed": {
+              "Type": "Pass",
+              "Result": "Metrics recording failed but rollback succeeded",
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "SendRollbackSuccessNotification",
+          "States": {
+            "SendRollbackSuccessNotification": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish",
+              "Parameters": {
+                "TopicArn": "${RollbackNotificationTopicArn}",
+                "Message": {
+                  "status": "ROLLBACK_SUCCESS",
+                  "rollbackId.$": "$.rollback.rollbackId",
+                  "originalExecutionId.$": "$.originalExecutionId",
+                  "resourceId.$": "$.resourceId",
+                  "result.$": "$.rollbackResult",
+                  "timestamp.$": "$$.State.EnteredTime"
+                },
+                "Subject": "CloudOps Agent - Rollback Completed Successfully"
+              },
+              "End": true,
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "NotificationFailed"
+                }
+              ]
+            },
+            "NotificationFailed": {
+              "Type": "Pass",
+              "Result": "Notification failed but rollback succeeded",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Next": "FinalRollbackSuccess"
+    },
+    "FinalRollbackSuccess": {
+      "Type": "Pass",
+      "Parameters": {
+        "rollbackResult": {
+          "success": true,
+          "rollbackId.$": "$.rollback.rollbackId",
+          "originalExecutionId.$": "$.originalExecutionId",
+          "resourceId.$": "$.resourceId",
+          "result.$": "$.rollbackResult",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "RollbackValidationFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "rollbackResult": {
+          "success": false,
+          "error": "Rollback data validation failed",
+          "details.$": "$.error",
+          "rollbackId.$": "$.rollback.rollbackId"
+        }
+      },
+      "End": true
+    },
+    "RollbackStrategyFailed": {
+      "Type": "Pass",
+      "Parameters": {
+        "rollbackResult": {
+          "success": false,
+          "error": "Failed to determine rollback strategy",
+          "details.$": "$.error",
+          "rollbackId.$": "$.rollback.rollbackId"
+        }
+      },
+      "End": true
+    },
+    "RollbackExecutionFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${CriticalFailureTopicArn}",
+        "Message": {
+          "status": "ROLLBACK_FAILED",
+          "rollbackId.$": "$.rollback.rollbackId",
+          "originalExecutionId.$": "$.originalExecutionId",
+          "resourceId.$": "$.resourceId",
+          "error.$": "$.error",
+          "timestamp.$": "$$.State.EnteredTime"
+        },
+        "Subject": "CRITICAL: CloudOps Agent - Rollback Failed"
+      },
+      "Next": "FinalRollbackFailure"
+    },
+    "FinalRollbackFailure": {
+      "Type": "Pass",
+      "Parameters": {
+        "rollbackResult": {
+          "success": false,
+          "error": "Rollback execution failed",
+          "details.$": "$.error",
+          "rollbackId.$": "$.rollback.rollbackId",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    }
+  }
+}

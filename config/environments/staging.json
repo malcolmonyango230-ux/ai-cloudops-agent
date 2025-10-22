@@ -1,0 +1,52 @@
+{
+  "environment": "staging",
+  "region": "us-east-1",
+  "automationLevel": "APPROVAL_REQUIRED",
+  "costThreshold": 500.0,
+  "performanceThreshold": {
+    "cpuUtilization": 80.0,
+    "memoryUtilization": 85.0,
+    "diskUtilization": 85.0
+  },
+  "securityPolicies": [
+    "require-encryption-at-rest",
+    "require-encryption-in-transit",
+    "least-privilege-access",
+    "enable-cloudtrail-logging"
+  ],
+  "notificationSettings": {
+    "emailEndpoints": ["staging-alerts@company.com"],
+    "alertLevels": ["WARNING", "ERROR", "CRITICAL"]
+  },
+  "approvalWorkflows": [
+    {
+      "workflowId": "staging-changes",
+      "name": "Staging Environment Changes",
+      "triggerConditions": [
+        {
+          "field": "estimatedSavings",
+          "operator": "GREATER_THAN",
+          "value": 200
+        }
+      ],
+      "approvers": ["staging-lead@company.com"],
+      "timeoutMinutes": 120,
+      "escalationPath": ["devops-lead@company.com"]
+    }
+  ],
+  "bedrockConfig": {
+    "modelId": "anthropic.claude-3-sonnet-20240229-v1:0",
+    "temperature": 0.1,
+    "maxTokens": 4000
+  },
+  "dataRetention": {
+    "metricsRetentionDays": 30,
+    "auditLogRetentionDays": 90,
+    "configHistoryRetentionDays": 60
+  },
+  "backup": {
+    "enabled": true,
+    "retentionDays": 7,
+    "crossRegionReplication": false
+  }
+}

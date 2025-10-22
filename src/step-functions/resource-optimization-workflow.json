@@ -1,0 +1,181 @@
+{
+  "Comment": "Resource optimization workflow with validation, approval, and execution",
+  "StartAt": "ValidateAction",
+  "States": {
+    "ValidateAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ValidationLambdaArn}",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$.validationResult",
+      "Next": "CheckValidationResult",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ValidationFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "CheckValidationResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.validationResult.Payload.success",
+          "BooleanEquals": false,
+          "Next": "ValidationFailed"
+        }
+      ],
+      "Default": "CheckApprovalRequired"
+    },
+    "ValidationFailed": {
+      "Type": "Fail",
+      "Cause": "Action validation failed",
+      "Error": "ValidationError"
+    },
+    "CheckApprovalRequired": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.requiresApproval",
+          "BooleanEquals": true,
+          "Next": "RequestApproval"
+        }
+      ],
+      "Default": "ExecuteAction"
+    },
+    "RequestApproval": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+      "Parameters": {
+        "TopicArn": "${ApprovalTopicArn}",
+        "Message": {
+          "action.$": "$.action",
+          "resourceId.$": "$.resourceId",
+          "estimatedImpact.$": "$.estimatedImpact",
+          "riskLevel.$": "$.riskLevel",
+          "taskToken.$": "$$.Task.Token"
+        },
+        "Subject": "CloudOps Agent Action Approval Required"
+      },
+      "Next": "ExecuteAction",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ApprovalFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ApprovalFailed": {
+      "Type": "Fail",
+      "Cause": "Approval request failed or was denied",
+      "Error": "ApprovalError"
+    },
+    "ExecuteAction": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.action",
+          "StringEquals": "EC2_ACTION",
+          "Next": "ExecuteEC2Action"
+        },
+        {
+          "Variable": "$.action",
+          "StringEquals": "RDS_ACTION",
+          "Next": "ExecuteRDSAction"
+        }
+      ],
+      "Default": "UnsupportedAction"
+    },
+    "ExecuteEC2Action": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${EC2ActionsLambdaArn}",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$.executionResult",
+      "Next": "CheckExecutionResult",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ExecutionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "ExecuteRDSAction": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${RDSActionsLambdaArn}",
+        "Payload.$": "$"
+      },
+      "ResultPath": "$.executionResult",
+      "Next": "CheckExecutionResult",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "ExecutionFailed",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+    "UnsupportedAction": {
+      "Type": "Fail",
+      "Cause": "Unsupported action type",
+      "Error": "UnsupportedActionError"
+    },
+    "CheckExecutionResult": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.executionResult.Payload.success",
+          "BooleanEquals": true,
+          "Next": "ActionSucceeded"
+        }
+      ],
+      "Default": "ExecutionFailed"
+    },
+    "ActionSucceeded": {
+      "Type": "Pass",
+      "Result": {
+        "status": "SUCCESS",
+        "message": "Action executed successfully"
+      },
+      "End": true
+    },
+    "ExecutionFailed": {
+      "Type": "Fail",
+      "Cause": "Action execution failed",
+      "Error": "ExecutionError"
+    }
+  }
+}
